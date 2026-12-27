@@ -1,7 +1,7 @@
 [project]
 name = "relator"
-version = "1.3.0"
-description = "Simple markdown/html report templating with loops, tables, lists, media, slots, Pydantic and SQLAlchemy."
+version = "1.4.0"
+description = "Simple markdown/html report & universal spec templating with UML/Mermaid, loops, tables, lists, media, slots, Pydantic and SQLAlchemy."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
@@ -31,7 +31,7 @@ relator = "relator.cli:main"
 [project.urls]
 Homepage = "https://github.com/threenebula23/Relator"
 Repository = "https://github.com/threenebula23/Relator"
-Documentation = "https://github.com/threenebula23/Relator/blob/master/reporting/docs/GUIDE.md"
+Documentation = "https://github.com/threenebula23/Relator/blob/master/docs/GUIDE.md"
 
 [build-system]
 requires = ["setuptools>=68", "wheel"]

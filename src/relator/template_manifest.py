@@ -17,7 +17,7 @@ def _context_keys_from_placeholder(placeholder: str) -> set[str]:
     first_upper = parts[0].upper()
     if first_upper in ('CELL', 'ITEM'):
         return set()
-    if first_upper in ('TABLE', 'LIST', 'ENUM', 'MEDIA', 'PYDANTIC', 'SCHEMA', 'SQL', 'ORM', 'TREE', 'JSON'):
+    if first_upper in ('TABLE', 'LIST', 'ENUM', 'MEDIA', 'PYDANTIC', 'SCHEMA', 'SQL', 'ORM', 'TREE', 'JSON', 'UML', 'MERMAID'):
         return {parts[1]} if len(parts) >= 2 else set()
     if len(parts) >= 2 and parts[1].upper() == 'TABLE':
         return {parts[0]}
@@ -37,16 +37,26 @@ def _len_loop_vars_in_order(text: str) -> list[str]:
 
 def _needs_loop_hint(placeholder: str) -> bool:
     u = placeholder.upper()
-    if u.startswith('CELL.') or u == 'ITEM':
+    if u.startswith('CELL.') or u == 'ITEM' or u.startswith('ITEM.'):
+        return True
+    if '.I.' in u:
         return True
     return '.VALUES' in u
 
 def _read_template_text(template: str | Path) -> str:
     if isinstance(template, Path):
         return template.read_text(encoding='utf-8')
-    p = Path(template)
-    if p.is_file():
-        return p.read_text(encoding='utf-8')
+    # Строка — это либо путь к файлу, либо сам текст шаблона. Длинный текст
+    # (или текст с переводом строки) не должен передаваться в Path/stat:
+    # ОС может вернуть OSError «File name too long».
+    if "\n" in template or len(template) > 4096:
+        return template
+    try:
+        p = Path(template)
+        if p.is_file():
+            return p.read_text(encoding='utf-8')
+    except OSError:
+        pass
     return template
 
 def build_template_manifest(template: str | Path) -> dict[str, Any]:
@@ -56,7 +66,8 @@ def build_template_manifest(template: str | Path) -> dict[str, Any]:
     for ph in raw:
         context_keys |= _context_keys_from_placeholder(ph)
     for v in _len_loop_vars_in_order(text):
-        context_keys.add(v)
+        # В контексте хранится корневой ключ (например `training` для цикла `training.epochs`).
+        context_keys.add(v.split('.')[0])
     slot_names = sorted(set(SLOT_RE.findall(text)))
     needs_loop = sorted({p for p in raw if _needs_loop_hint(p)})
     return {'context_keys': sorted(context_keys), 'len_loop_vars': _len_loop_vars_in_order(text), 'slot_names': slot_names, 'raw_placeholders': raw, 'placeholders_requiring_loop': needs_loop}

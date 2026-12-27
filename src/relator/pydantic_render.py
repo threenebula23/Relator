@@ -81,9 +81,102 @@ def _fenced_json(body: str, template_kind: str) -> str:
         return f'<pre><code class="language-json">{esc}</code></pre>\n'
     return f'```json\n{body}\n```\n'
 
+def _schema_to_mermaid_class(schema: dict[str, Any], title: str) -> str:
+    defs = dict(schema.get('$defs') or schema.get('definitions') or {})
+    entities: dict[str, dict[str, Any]] = {title: schema}
+    for name, sub in defs.items():
+        if isinstance(sub, dict):
+            entities[str(name)] = sub
+
+    def _ref_name(node: Any) -> str | None:
+        if isinstance(node, dict):
+            ref = node.get('$ref')
+            if isinstance(ref, str):
+                return ref.rsplit('/', 1)[-1]
+        return None
+
+    def _type_label(prop: dict[str, Any]) -> tuple[str, str | None, bool]:
+        ref = _ref_name(prop)
+        if ref:
+            return (ref, ref, False)
+        t = prop.get('type')
+        if t == 'array':
+            items = prop.get('items') or {}
+            iref = _ref_name(items)
+            if iref:
+                return (f'list[{iref}]', iref, True)
+            return (f"list[{items.get('type', 'any')}]", None, True)
+        for union_key in ('anyOf', 'oneOf'):
+            opts = prop.get(union_key)
+            if isinstance(opts, list):
+                names: list[str] = []
+                linked: str | None = None
+                for opt in opts:
+                    if not isinstance(opt, dict):
+                        continue
+                    oref = _ref_name(opt)
+                    if oref:
+                        names.append(oref)
+                        linked = oref
+                    elif opt.get('type'):
+                        names.append(str(opt['type']))
+                if names:
+                    return ('|'.join(names), linked, False)
+        return (str(t or 'any'), None, False)
+
+    lines: list[str] = ['classDiagram']
+    relations: list[str] = []
+    for ent_name, ent_schema in entities.items():
+        props = ent_schema.get('properties') or {}
+        req = set(ent_schema.get('required') or [])
+        lines.append(f'    class {ent_name} {{')
+        for pname, pspec in props.items():
+            ps = pspec if isinstance(pspec, dict) else {}
+            tlabel, linked, is_list = _type_label(ps)
+            opt_mark = '' if pname in req else '?'
+            lines.append(f'        +{pname}{opt_mark}: {tlabel}')
+            if linked and linked in entities and linked != ent_name:
+                mult = ' "0..*"' if is_list else ''
+                relations.append(f'    {ent_name} *--{mult} {linked} : {pname}')
+        lines.append('    }')
+    lines.extend(relations)
+    return '\n'.join(lines)
+
+
+def _normalize_models_for_uml(value: Any) -> tuple[str, dict[str, Any]]:
+    BaseModel, _ = _require_pydantic()
+    if isinstance(value, (list, tuple)):
+        defs: dict[str, Any] = {}
+        first_title = 'Model'
+        first_schema: dict[str, Any] = {'properties': {}}
+        for idx, item in enumerate(value):
+            schema, title = _json_schema_for_value(item)
+            for k, v in (schema.get('$defs') or {}).items():
+                defs[k] = v
+            clean = {k: v for k, v in schema.items() if k != '$defs'}
+            if idx == 0:
+                first_title = title
+                first_schema = clean
+            else:
+                defs[title] = clean
+        merged = {**first_schema, '$defs': defs}
+        return (first_title, merged)
+    schema, title = _json_schema_for_value(value)
+    return (title, schema)
+
+
 def render_pydantic_fragment(value: Any, mode: str, template_kind: str) -> str:
     _require_pydantic()
     mode_u = (mode or '').upper()
+    if mode_u in {'UML', 'UML_RAW'}:
+        title, schema = _normalize_models_for_uml(value)
+        dsl = _schema_to_mermaid_class(schema, title)
+        if mode_u == 'UML_RAW':
+            return dsl
+        if template_kind == 'html':
+            esc = dsl.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+            return f'<pre class="mermaid">{esc}</pre>\n'
+        return f'```mermaid\n{dsl}\n```\n'
     schema, title = _json_schema_for_value(value)
     if mode_u == 'JSON_SCHEMA':
         body = json.dumps(schema, indent=2, ensure_ascii=False)

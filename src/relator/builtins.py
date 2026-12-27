@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from .errors import TemplateError
 from .media import render_media_markup, resolve_media_value
-from .resolver import LoopInfo, get_loop_for_var
+from .resolver import LoopInfo, get_loop_for_var, resolve_context_path, traverse_path
 from .tree_render import render_tree_mapping
 
 def ensure_sequence(name: str, value: Any) -> list[Any]:
@@ -74,16 +74,37 @@ def resolve_cell(path_parts: list[str], loop_stack: list[LoopInfo]) -> str:
         return str(len(current.seq))
     raise TemplateError(f"Unknown CELL token '{token}'.")
 
-def resolve_item(loop_stack: list[LoopInfo]) -> str:
+def resolve_item(loop_stack: list[LoopInfo], path_parts: list[str] | None = None) -> str:
     if not loop_stack:
         raise TemplateError('ITEM is available only inside %%len=VAR%%.')
     current = loop_stack[-1]
-    return format_scalar(current.seq[current.index])
+    value = current.seq[current.index]
+    parts = list(path_parts or [])
+    if parts and parts[0] == 'i':
+        parts = parts[1:]
+    if parts:
+        value = traverse_path(value, parts, 'ITEM.' + '.'.join(parts))
+    return format_scalar(value)
+
+_VAR_SPECIAL_TOKENS = {'KEYS', 'DIVIDER', 'VALUES', 'TABLE'}
+
 
 def resolve_var_special(var_name: str, token: str, loop_stack: list[LoopInfo], root_context: Mapping[str, Any]) -> str | None:
     token = token.upper()
+    if token not in _VAR_SPECIAL_TOKENS:
+        return None
     loop = get_loop_for_var(loop_stack, var_name)
-    seq = ensure_sequence(var_name, root_context.get(var_name, []))
+    if '.' in var_name:
+        try:
+            value, _ = resolve_context_path(var_name.split('.'), root_context, set())
+        except TemplateError:
+            if var_name in root_context:
+                value = root_context[var_name]
+            else:
+                raise
+    else:
+        value = root_context.get(var_name, [])
+    seq = ensure_sequence(var_name, value)
     if token == 'KEYS':
         return '|'.join(normalize_table_keys(seq))
     if token == 'DIVIDER':
@@ -101,17 +122,23 @@ def resolve_var_special(var_name: str, token: str, loop_stack: list[LoopInfo], r
         return render_table(seq)
     return None
 
+_TABLE_MODES = {'NUMBERED', 'INDEX0', 'HTML'}
+_TREE_MODES = {'COMPACT', 'DIRS_FIRST'}
+_JSON_MODES = {'INLINE', 'RAW'}
+_MEDIA_MODES = {'PATH', 'MD', 'HTML'}
+
+
 def resolve_table_namespace(path_parts: list[str], root_context: Mapping[str, Any]) -> str:
     if not path_parts:
         raise TemplateError('TABLE namespace requires variable name.')
-    var_name = path_parts[0]
-    seq = ensure_sequence(var_name, root_context.get(var_name))
-    mode = path_parts[1].upper() if len(path_parts) > 1 else ''
-    if mode == 'NUMBERED':
+    value, modes = resolve_context_path(path_parts, root_context, _TABLE_MODES)
+    seq = ensure_sequence('.'.join(path_parts), value)
+    flag_set = {m.upper() for m in modes}
+    if 'NUMBERED' in flag_set:
         return render_table(seq, numbered=True)
-    if mode == 'INDEX0':
+    if 'INDEX0' in flag_set:
         return render_table(seq, index0=True)
-    if mode == 'HTML':
+    if 'HTML' in flag_set:
         keys = normalize_table_keys(seq)
         if not keys:
             return ''
@@ -123,40 +150,36 @@ def resolve_table_namespace(path_parts: list[str], root_context: Mapping[str, An
         return f"<table><thead><tr>{head}</tr></thead><tbody>{''.join(body_rows)}</tbody></table>"
     return render_table(seq)
 
+
 def resolve_list_namespace(namespace: str, path_parts: list[str], root_context: Mapping[str, Any]) -> str:
     if not path_parts:
         raise TemplateError(f'{namespace} namespace requires variable name.')
-    var_name = path_parts[0]
-    seq = ensure_sequence(var_name, root_context.get(var_name))
+    value, _modes = resolve_context_path(path_parts, root_context, set())
+    seq = ensure_sequence('.'.join(path_parts), value)
     return render_list(seq, ordered=namespace == 'ENUM')
+
 
 def resolve_tree_namespace(path_parts: list[str], root_context: Mapping[str, Any]) -> str:
     if not path_parts:
         raise TemplateError('TREE namespace requires variable name.')
-    var_name = path_parts[0]
-    flags = {p.upper() for p in path_parts[1:]}
+    value, modes = resolve_context_path(path_parts, root_context, _TREE_MODES)
+    flags = {m.upper() for m in modes}
     compact = 'COMPACT' in flags
     dirs_first = 'DIRS_FIRST' in flags
-    if var_name not in root_context:
-        raise TemplateError(f"Unknown variable '{var_name}' for [[TREE.{var_name}]].")
-    value = root_context[var_name]
     if not isinstance(value, Mapping):
-        raise TemplateError(f"TREE.{var_name} must be a mapping (dict-like), got {type(value).__name__}.")
+        raise TemplateError(f"TREE.{'.'.join(path_parts)} must be a mapping (dict-like), got {type(value).__name__}.")
     return render_tree_mapping(value, compact=compact, dirs_first=dirs_first)
 
 
 def resolve_json_namespace(path_parts: list[str], root_context: Mapping[str, Any]) -> str:
     if not path_parts:
         raise TemplateError('JSON namespace requires variable name.')
-    var_name = path_parts[0]
-    flags = {p.upper() for p in path_parts[1:]}
-    if var_name not in root_context:
-        raise TemplateError(f"Unknown variable '{var_name}' for [[JSON.{var_name}]].")
-    value = root_context[var_name]
+    value, modes = resolve_context_path(path_parts, root_context, _JSON_MODES)
+    flags = {m.upper() for m in modes}
     try:
         text = json.dumps(value, ensure_ascii=False, indent=None if 'INLINE' in flags else 2)
     except (TypeError, ValueError) as e:
-        raise TemplateError(f'JSON.{var_name}: value is not JSON-serializable.') from e
+        raise TemplateError(f"JSON.{'.'.join(path_parts)}: value is not JSON-serializable.") from e
     if 'RAW' in flags:
         return text
     return '```json\n' + text + '\n```'
@@ -165,16 +188,16 @@ def resolve_json_namespace(path_parts: list[str], root_context: Mapping[str, Any
 def resolve_media_namespace(path_parts: list[str], root_context: Mapping[str, Any], assets_dir: Path, template_kind: str) -> str:
     if not path_parts:
         raise TemplateError('MEDIA namespace requires variable name.')
-    var_name = path_parts[0]
-    value = root_context.get(var_name)
+    value, modes = resolve_context_path(path_parts, root_context, _MEDIA_MODES)
     asset = resolve_media_value(value, assets_dir)
     if asset is None:
-        raise TemplateError(f'Unsupported media value for MEDIA.{var_name}.')
-    mode = path_parts[1].upper() if len(path_parts) > 1 else ''
+        raise TemplateError(f"Unsupported media value for MEDIA.{'.'.join(path_parts)}.")
+    mode = modes[-1].upper() if modes else ''
+    base_name = '.'.join(path_parts[: len(path_parts) - len(modes)]) if modes else '.'.join(path_parts)
     if mode == 'PATH':
         return asset.path.as_posix()
     if mode == 'MD':
-        return render_media_markup(asset, 'md', var_name)
+        return render_media_markup(asset, 'md', base_name)
     if mode == 'HTML':
-        return render_media_markup(asset, 'html', var_name)
-    return render_media_markup(asset, template_kind, var_name)
+        return render_media_markup(asset, 'html', base_name)
+    return render_media_markup(asset, template_kind, base_name)

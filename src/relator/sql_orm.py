@@ -74,8 +74,51 @@ def _markdown_table(rows: list[dict[str, Any]]) -> str:
         body_lines.append('|' + '|'.join((str(r.get(k, '')) for k in keys)) + '|')
     return '\n'.join([head, div, *body_lines]) + '\n'
 
+def _collect_tables(value: Any) -> list[Any]:
+    sa = _require_sqlalchemy()
+    if isinstance(value, sa.MetaData):
+        return list(value.tables.values())
+    if isinstance(value, (list, tuple)):
+        return [_as_table(v) for v in value]
+    return [_as_table(value)]
+
+
+def _tables_to_mermaid_er(tables: list[Any]) -> str:
+    lines: list[str] = ['erDiagram']
+    table_names = {t.name for t in tables}
+    relations: list[str] = []
+    for tbl in tables:
+        lines.append(f'    {tbl.name} {{')
+        for col in tbl.columns:
+            ctype = str(col.type).replace(' ', '_').replace('(', '_').replace(')', '')
+            markers: list[str] = []
+            if col.primary_key:
+                markers.append('PK')
+            if col.foreign_keys:
+                markers.append('FK')
+            suffix = f" {','.join(markers)}" if markers else ''
+            lines.append(f'        {ctype} {col.name}{suffix}')
+            for fk in col.foreign_keys:
+                target_table = fk.column.table.name
+                if target_table in table_names or len(tables) == 1:
+                    card = '}o--o|' if col.nullable else '}o--||'
+                    relations.append(f'    {tbl.name} {card} {target_table} : "{col.name}"')
+        lines.append('    }')
+    lines.extend(relations)
+    return '\n'.join(lines)
+
+
 def render_orm_fragment(value: Any, mode: str, template_kind: str, dialect_name: str | None) -> str:
     mode_u = (mode or '').upper()
+    if mode_u in {'UML', 'UML_RAW'}:
+        tables = _collect_tables(value)
+        dsl = _tables_to_mermaid_er(tables)
+        if mode_u == 'UML_RAW':
+            return dsl
+        if template_kind == 'html':
+            esc = dsl.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+            return f'<pre class="mermaid">{esc}</pre>\n'
+        return f'```mermaid\n{dsl}\n```\n'
     table = _as_table(value)
     if mode_u in {'', 'TABLE', 'COLUMNS'}:
         rows = _orm_column_rows(table)

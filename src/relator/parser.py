@@ -23,6 +23,9 @@ def parse_len_open(line: str) -> str | None:
     if not stripped.startswith(prefix):
         return None
     var_name = stripped[len(prefix):].strip()
+    # Допускаем и «%%len=NAME», и «%%len=NAME%%» на открывающей строке (закрывающий «%%» — отдельной строкой).
+    if var_name.endswith('%%'):
+        var_name = var_name[:-2].strip()
     if not var_name:
         raise TemplateError('Empty variable name in %%len=...%% block.')
     return var_name

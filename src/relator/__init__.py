@@ -1,11 +1,85 @@
 from .errors import TemplateError
+
+__version__ = "1.4.0"
+from .spec import (
+    CompiledSpec,
+    ParsedSpec,
+    compile_spec,
+    dump_frontmatter,
+    get_spec_template,
+    list_spec_templates,
+    parse_frontmatter,
+    parse_spec_document,
+)
+from .spec_workspace import (
+    archive_spec_file,
+    discover_local_specs,
+    find_spec_dir,
+    init_spec_workspace,
+    migrate_openspec_dir,
+    resolve_spec_target_path,
+    slugify_spec_name,
+    spec_content_sha256,
+    validate_spec_file,
+    validate_workspace,
+)
+from .composer import ComposedContext, MIX_OPS, MAX_ITEMS, MAX_RULES, MAX_RESULT_LINES, MAX_JSON_ITEM_BYTES, compose_items, detect_kind, digest_json_item, json_item_size, normalize_alias
+from .forms import FormDefinition, FormInputSlot, GeneratedDocument, detect_forms, generate_document_from_form, get_form, list_forms, load_workspace_forms, parse_form_file, parse_form_markdown, parse_form_text
+from .resolver import LoopInfo, resolve_basic_path, resolve_context_path
 from .template import Template, compile_template
 from .template_manifest import build_template_manifest, validate_template_context
+from .uml import render_state_matrix, render_uml
 
 __all__ = [
+    "__version__",
     "Template",
     "TemplateError",
+    "CompiledSpec",
+    "ParsedSpec",
     "compile_template",
+    "compile_spec",
+    "parse_spec_document",
+    "parse_frontmatter",
+    "dump_frontmatter",
+    "get_spec_template",
+    "list_spec_templates",
+    "render_uml",
+    "render_state_matrix",
     "build_template_manifest",
     "validate_template_context",
+    "slugify_spec_name",
+    "find_spec_dir",
+    "resolve_spec_target_path",
+    "init_spec_workspace",
+    "discover_local_specs",
+    "validate_spec_file",
+    "validate_workspace",
+    "archive_spec_file",
+    "migrate_openspec_dir",
+    "spec_content_sha256",
+    "compose_items",
+    "digest_json_item",
+    "detect_kind",
+    "normalize_alias",
+    "json_item_size",
+    "ComposedContext",
+    "MIX_OPS",
+    "MAX_ITEMS",
+    "MAX_RULES",
+    "MAX_RESULT_LINES",
+    "MAX_JSON_ITEM_BYTES",
+    "list_forms",
+    "get_form",
+    "detect_forms",
+    "load_workspace_forms",
+    "generate_document_from_form",
+    "GeneratedDocument",
+    "FormDefinition",
+    "FormInputSlot",
+    "parse_form_markdown",
+    "parse_form_file",
+    "parse_form_text",
+    "resolve_context_path",
+    "resolve_basic_path",
+    "LoopInfo",
 ]
